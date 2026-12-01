@@ -55,32 +55,34 @@ export function SideDialogs() {
 
     return <>
         {
-            panels.map((panel, index) =>
-                <SideDialogView
-                    key={`side_dialog_${index}`}
-                    panel={panel}
-                    offsetPosition={sidePanels.length - index - 1}/>)
+            panels.map((panel, index) => {
+                const enableNavigationBlocker = sidePanels.length > 0 && index === sidePanels.length - 1;
+                const sharedProps = {
+                    panel,
+                    offsetPosition: sidePanels.length - index - 1
+                };
+                return enableNavigationBlocker
+                    ? <SideDialogViewWithNavigationBlocker
+                        key={`side_dialog_${index}`}
+                        {...sharedProps}/>
+                    : <SideDialogViewBase
+                        key={`side_dialog_${index}`}
+                        {...sharedProps}/>;
+            })
         }
     </>;
 }
 
-function SideDialogView({
-                            offsetPosition,
-                            panel
-                        }: {
+function SideDialogViewWithNavigationBlocker({
+                                                 offsetPosition,
+                                                 panel
+                                             }: {
     offsetPosition: number,
     panel?: SideDialogPanelProps
 }) {
-
-    // was the closing of the dialog requested by the drawer
-    const [drawerCloseRequested, setDrawerCloseRequested] = useState<boolean>(false);
+    const [drawerCloseRequested, setDrawerCloseRequested] = useState(false);
     const [blocked, setBlocked] = useState(false);
     const [blockedNavigationMessage, setBlockedNavigationMessage] = useState<React.ReactNode | undefined>();
-
-    const widthRef = React.useRef<string | undefined>(panel?.width);
-    const width = widthRef.current;
-
-    const sideDialogsController = useSideDialogsController();
 
     const {
         navigationWasBlocked,
@@ -91,10 +93,77 @@ function SideDialogView({
         () => setBlocked(false)
     );
 
+    return (
+        <SideDialogViewBase
+            offsetPosition={offsetPosition}
+            panel={panel}
+            blocked={blocked}
+            setBlocked={setBlocked}
+            blockedNavigationMessage={blockedNavigationMessage}
+            setBlockedNavigationMessage={setBlockedNavigationMessage}
+            drawerCloseRequested={drawerCloseRequested}
+            setDrawerCloseRequested={setDrawerCloseRequested}
+            navigationWasBlocked={navigationWasBlocked}
+            handleNavigationOk={handleNavigationOk}
+            handleNavigationCancel={handleNavigationCancel}
+        />
+    );
+}
+
+function SideDialogViewBase({
+                                offsetPosition,
+                                panel,
+                                blocked: blockedProp,
+                                setBlocked: setBlockedProp,
+                                blockedNavigationMessage: blockedNavigationMessageProp,
+                                setBlockedNavigationMessage: setBlockedNavigationMessageProp,
+                                drawerCloseRequested: drawerCloseRequestedProp,
+                                setDrawerCloseRequested: setDrawerCloseRequestedProp,
+                                navigationWasBlocked = false,
+                                handleNavigationOk,
+                                handleNavigationCancel
+                            }: {
+    offsetPosition: number,
+    panel?: SideDialogPanelProps,
+    blocked?: boolean,
+    setBlocked?: (blocked: boolean) => void,
+    blockedNavigationMessage?: React.ReactNode,
+    setBlockedNavigationMessage?: (message?: React.ReactNode) => void,
+    drawerCloseRequested?: boolean,
+    setDrawerCloseRequested?: (requested: boolean) => void,
+    navigationWasBlocked?: boolean,
+    handleNavigationOk?: () => void,
+    handleNavigationCancel?: () => void
+}) {
+
+    const [localDrawerCloseRequested, setLocalDrawerCloseRequested] = useState(false);
+    const [localBlocked, setLocalBlocked] = useState(false);
+    const [localBlockedNavigationMessage, setLocalBlockedNavigationMessage] = useState<React.ReactNode | undefined>();
+
+    const blocked = blockedProp ?? localBlocked;
+    const setBlocked = setBlockedProp ?? setLocalBlocked;
+    const blockedNavigationMessage = blockedNavigationMessageProp ?? localBlockedNavigationMessage;
+    const setBlockedNavigationMessage = setBlockedNavigationMessageProp ?? setLocalBlockedNavigationMessage;
+    const drawerCloseRequested = drawerCloseRequestedProp ?? localDrawerCloseRequested;
+    const setDrawerCloseRequested = setDrawerCloseRequestedProp ?? setLocalDrawerCloseRequested;
+
+    const widthRef = React.useRef<string | undefined>(panel?.width);
+    const width = widthRef.current;
+
+    const sideDialogsController = useSideDialogsController();
+
     useEffect(() => {
         if (panel)
             widthRef.current = panel.width;
-    }, [panel])
+    }, [panel]);
+
+    useEffect(() => {
+        if (!panel) {
+            setBlocked(false);
+            setDrawerCloseRequested(false);
+            setBlockedNavigationMessage(undefined);
+        }
+    }, [panel, setBlocked, setDrawerCloseRequested, setBlockedNavigationMessage]);
 
     const handleDrawerCloseOk = () => {
         setBlocked(false);
@@ -156,8 +225,8 @@ function SideDialogView({
 
             <UnsavedChangesDialog
                 open={navigationWasBlocked || drawerCloseRequested}
-                handleOk={drawerCloseRequested ? handleDrawerCloseOk : handleNavigationOk}
-                handleCancel={drawerCloseRequested ? handleDrawerCloseCancel : handleNavigationCancel}
+                handleOk={drawerCloseRequested ? handleDrawerCloseOk : (handleNavigationOk ?? handleDrawerCloseOk)}
+                handleCancel={drawerCloseRequested ? handleDrawerCloseCancel : (handleNavigationCancel ?? handleDrawerCloseCancel)}
                 body={blockedNavigationMessage}/>
 
         </SideDialogContext.Provider>

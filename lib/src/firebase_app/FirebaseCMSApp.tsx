@@ -1,7 +1,8 @@
-import React, { useMemo } from "react";
+import React, { useContext, useMemo } from "react";
+import { FirebaseApp } from "firebase/app";
 import { GoogleAuthProvider } from "firebase/auth";
 import { CssBaseline, ThemeProvider } from "@mui/material";
-import { BrowserRouter } from "react-router-dom";
+import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { useInitialiseFirebase } from "./hooks/useInitialiseFirebase";
 
 import {
@@ -26,11 +27,151 @@ import { useInitializeAppCheck } from "./hooks/useInitializeAppCheck";
 import { FirebaseLoginView } from "./components/FirebaseLoginView";
 import { FirebaseAuthController } from "./types/auth";
 import { useValidateAuthenticator } from "./hooks/useValidateAuthenticator";
-import { useBrowserTitleAndIcon } from "../hooks";
+import { ModeController, useBrowserTitleAndIcon } from "../hooks";
 
 const DEFAULT_SIGN_IN_OPTIONS = [
     GoogleAuthProvider.PROVIDER_ID
 ];
+
+type FirebaseCMSAppViewProps = {
+    name: string;
+    logo?: string;
+    logoDark?: string;
+    toolbarExtraWidget?: React.ReactNode;
+    allowSkipLogin?: boolean;
+    signInOptions: FirebaseCMSAppProps["signInOptions"];
+    LoginView?: FirebaseCMSAppProps["LoginView"];
+    HomePage?: FirebaseCMSAppProps["HomePage"];
+    autoOpenDrawer?: boolean;
+    collections: FirebaseCMSAppProps["collections"];
+    views: FirebaseCMSAppProps["views"];
+    collectionOverrideHandler: FirebaseCMSAppProps["collectionOverrideHandler"];
+    dateTimeFormat?: string;
+    locale?: FirebaseCMSAppProps["locale"];
+    basePath?: string;
+    baseCollectionPath?: string;
+    onAnalyticsEvent?: FirebaseCMSAppProps["onAnalyticsEvent"];
+    plugins?: FirebaseCMSAppProps["plugins"];
+    fields: FirebaseCMSAppProps["fields"];
+    firebaseApp: FirebaseApp;
+    authController: FirebaseAuthController;
+    userConfigPersistence: ReturnType<typeof useBuildLocalConfigurationPersistence>;
+    dataSource: ReturnType<typeof useFirestoreDataSource>;
+    storageSource: ReturnType<typeof useFirebaseStorageSource>;
+    authLoading: boolean;
+    canAccessMainView: boolean;
+    notAllowedError: unknown;
+    modeController: ModeController;
+    theme: ReturnType<typeof createCMSDefaultTheme>;
+};
+
+const FirebaseCMSAppViewContext = React.createContext<FirebaseCMSAppViewProps | null>(null);
+
+function FirebaseCMSAppRoutes() {
+    const view = useContext(FirebaseCMSAppViewContext);
+    if (!view) {
+        return null;
+    }
+
+    const {
+        name,
+        logo,
+        logoDark,
+        toolbarExtraWidget,
+        allowSkipLogin,
+        signInOptions,
+        LoginView,
+        HomePage,
+        autoOpenDrawer,
+        collections,
+        views,
+        collectionOverrideHandler,
+        dateTimeFormat,
+        locale,
+        basePath,
+        baseCollectionPath,
+        onAnalyticsEvent,
+        plugins,
+        fields,
+        firebaseApp,
+        authController,
+        userConfigPersistence,
+        dataSource,
+        storageSource,
+        authLoading,
+        canAccessMainView,
+        notAllowedError,
+        modeController,
+        theme
+    } = view;
+
+    return (
+        <SnackbarProvider>
+            <ModeControllerProvider
+                value={modeController}>
+                <FireCMS
+                    collections={collections}
+                    views={views}
+                    authController={authController}
+                    userConfigPersistence={userConfigPersistence}
+                    collectionOverrideHandler={collectionOverrideHandler}
+                    dateTimeFormat={dateTimeFormat}
+                    dataSource={dataSource}
+                    storageSource={storageSource}
+                    entityLinkBuilder={({ entity }) => `https://console.firebase.google.com/project/${firebaseApp.options.projectId}/firestore/data/${entity.path}/${entity.id}`}
+                    locale={locale}
+                    basePath={basePath}
+                    baseCollectionPath={baseCollectionPath}
+                    onAnalyticsEvent={onAnalyticsEvent}
+                    plugins={plugins}
+                    fields={fields}>
+                    {({
+                          loading
+                      }) => {
+
+                        let component;
+                        if (loading || authLoading) {
+                            component = <CircularProgressCenter/>;
+                        } else {
+                            const usedLogo = modeController.mode === "dark" && logoDark ? logoDark : logo;
+                            if (!canAccessMainView) {
+                                const LoginViewUsed = LoginView ?? FirebaseLoginView;
+                                component = (
+                                    <LoginViewUsed
+                                        logo={usedLogo}
+                                        allowSkipLogin={allowSkipLogin}
+                                        signInOptions={signInOptions ?? DEFAULT_SIGN_IN_OPTIONS}
+                                        firebaseApp={firebaseApp}
+                                        authController={authController}
+                                        notAllowedError={notAllowedError}/>
+                                );
+                            } else {
+                                component = (
+                                    <Scaffold
+                                        name={name}
+                                        logo={usedLogo}
+                                        toolbarExtraWidget={toolbarExtraWidget}
+                                        autoOpenDrawer={autoOpenDrawer}>
+                                        <NavigationRoutes
+                                            HomePage={HomePage}/>
+                                        <SideDialogs/>
+                                    </Scaffold>
+                                );
+                            }
+                        }
+
+                        return (
+                            <ThemeProvider theme={theme}>
+                                <CssBaseline enableColorScheme/>
+                                {component}
+                            </ThemeProvider>
+                        );
+                    }}
+                </FireCMS>
+            </ModeControllerProvider>
+        </SnackbarProvider>
+    );
+}
 
 /**
  * This is the default implementation of a FireCMS app using the Firebase services
@@ -163,6 +304,14 @@ export function FirebaseCMSApp({
         fontFamily
     }), [fontFamily, modeController.mode, primaryColor, secondaryColor]);
 
+    const router = useMemo(
+        () => createBrowserRouter(
+            [{ path: "*", Component: FirebaseCMSAppRoutes }],
+            { basename: basePath }
+        ),
+        [basePath]
+    );
+
     if (configError) {
         return <CenteredView fullScreen={true}>{configError}</CenteredView>;
     }
@@ -174,73 +323,41 @@ export function FirebaseCMSApp({
         </>;
     }
 
+    const viewProps: FirebaseCMSAppViewProps = {
+        name,
+        logo,
+        logoDark,
+        toolbarExtraWidget,
+        allowSkipLogin,
+        signInOptions,
+        LoginView,
+        HomePage,
+        autoOpenDrawer,
+        collections,
+        views,
+        collectionOverrideHandler,
+        dateTimeFormat,
+        locale,
+        basePath,
+        baseCollectionPath,
+        onAnalyticsEvent,
+        plugins,
+        fields,
+        firebaseApp,
+        authController,
+        userConfigPersistence,
+        dataSource,
+        storageSource,
+        authLoading,
+        canAccessMainView,
+        notAllowedError,
+        modeController,
+        theme
+    };
+
     return (
-        <BrowserRouter basename={basePath}>
-            <SnackbarProvider>
-                <ModeControllerProvider
-                    value={modeController}>
-                    <FireCMS
-                        collections={collections}
-                        views={views}
-                        authController={authController}
-                        userConfigPersistence={userConfigPersistence}
-                        collectionOverrideHandler={collectionOverrideHandler}
-                        dateTimeFormat={dateTimeFormat}
-                        dataSource={dataSource}
-                        storageSource={storageSource}
-                        entityLinkBuilder={({ entity }) => `https://console.firebase.google.com/project/${firebaseApp.options.projectId}/firestore/data/${entity.path}/${entity.id}`}
-                        locale={locale}
-                        basePath={basePath}
-                        baseCollectionPath={baseCollectionPath}
-                        onAnalyticsEvent={onAnalyticsEvent}
-                        plugins={plugins}
-                        fields={fields}>
-                        {({
-                              context,
-                              loading
-                          }) => {
-
-                            let component;
-                            if (loading || authLoading) {
-                                component = <CircularProgressCenter/>;
-                            } else {
-                                const usedLogo = modeController.mode === "dark" && logoDark ? logoDark : logo;
-                                if (!canAccessMainView) {
-                                    const LoginViewUsed = LoginView ?? FirebaseLoginView;
-                                    component = (
-                                        <LoginViewUsed
-                                            logo={usedLogo}
-                                            allowSkipLogin={allowSkipLogin}
-                                            signInOptions={signInOptions ?? DEFAULT_SIGN_IN_OPTIONS}
-                                            firebaseApp={firebaseApp}
-                                            authController={authController}
-                                            notAllowedError={notAllowedError}/>
-                                    );
-                                } else {
-                                    component = (
-                                        <Scaffold
-                                            name={name}
-                                            logo={usedLogo}
-                                            toolbarExtraWidget={toolbarExtraWidget}
-                                            autoOpenDrawer={autoOpenDrawer}>
-                                            <NavigationRoutes
-                                                HomePage={HomePage}/>
-                                            <SideDialogs/>
-                                        </Scaffold>
-                                    );
-                                }
-                            }
-
-                            return (
-                                <ThemeProvider theme={theme}>
-                                    <CssBaseline enableColorScheme/>
-                                    {component}
-                                </ThemeProvider>
-                            );
-                        }}
-                    </FireCMS>
-                </ModeControllerProvider>
-            </SnackbarProvider>
-        </BrowserRouter>
+        <FirebaseCMSAppViewContext.Provider value={viewProps}>
+            <RouterProvider router={router}/>
+        </FirebaseCMSAppViewContext.Provider>
     );
 }

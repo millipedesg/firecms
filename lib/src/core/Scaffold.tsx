@@ -316,7 +316,7 @@ function StyledDrawer(props: MuiDrawerProps & {
                     key={"breadcrumb-home"}
                     color="inherit"
                     component={NavLink}
-                    to={"."}
+                    to={"/"}
                     sx={theme => ({
                         display: "block",
                         transition: theme.transitions.create(["padding"], {
