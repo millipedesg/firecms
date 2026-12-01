@@ -1,6 +1,5 @@
-import React, { useCallback } from "react";
-import { Blocker, Transition } from "history";
-import { UNSAFE_NavigationContext, useNavigate } from "react-router-dom";
+import React, { useCallback, useEffect } from "react";
+import { BlockerFunction, useBlocker } from "react-router-dom";
 import Button from "@mui/material/Button";
 import Dialog from "@mui/material/Dialog";
 import DialogContent from "@mui/material/DialogContent";
@@ -15,52 +14,37 @@ export function useNavigationUnsavedChangesDialog(when: boolean, onSuccess: () =
         handleOk: () => void
     } {
 
-    const [nextLocation, setNextLocation] = React.useState<any | undefined>();
-    const { navigator } = React.useContext(UNSAFE_NavigationContext);
+    const shouldBlock = useCallback<BlockerFunction>(
+        ({ historyAction }) => when && historyAction === "POP",
+        [when]
+    );
 
-    const navigate = useNavigate();
+    const blocker = useBlocker(shouldBlock);
 
-    const handleCancel = () => {
-        setNextLocation(undefined);
-    };
-
-    const handleOk = () => {
-        onSuccess();
-        setNextLocation(undefined);
-        navigate(-1);
-    };
-
-    const blocker: Blocker = useCallback(({ action, location: nextLocation, retry }) => {
-        switch (action) {
-            case "REPLACE": {
-                retry();
-                return;
-            }
-            case "POP": {
-                setNextLocation(nextLocation);
-            }
+    const handleCancel = useCallback(() => {
+        if (blocker.state === "blocked") {
+            blocker.reset();
         }
-    }, []);
+    }, [blocker]);
 
-    React.useEffect(() => {
-        if (!when) return;
-        if (nextLocation) return;
-        if (!("block" in navigator)) return;
-        const unblock = (navigator as any).block((tx: Transition) => {
-            const autoUnblockingTx = {
-                ...tx,
-                retry() {
-                    unblock();
-                    tx.retry();
-                }
-            };
-            blocker(autoUnblockingTx);
-        });
+    const handleOk = useCallback(() => {
+        onSuccess();
+        if (blocker.state === "blocked") {
+            blocker.proceed();
+        }
+    }, [blocker, onSuccess]);
 
-        return unblock;
-    }, [navigator, blocker, when, nextLocation]);
+    useEffect(() => {
+        if (!when && blocker.state === "blocked") {
+            blocker.reset();
+        }
+    }, [when, blocker]);
 
-    return { navigationWasBlocked: Boolean(nextLocation), handleCancel, handleOk };
+    return {
+        navigationWasBlocked: blocker.state === "blocked",
+        handleCancel,
+        handleOk
+    };
 }
 
 export interface UnsavedChangesDialogProps {
