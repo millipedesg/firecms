@@ -70,8 +70,10 @@ export function useBuildNavigationContext<UserType extends User>({
     const buildCMSUrlPath = useCallback((path: string): string => cleanBasePath ? `/${cleanBasePath}/${encodePath(path)}` : `/${encodePath(path)}`,
         [cleanBasePath]);
 
-    const buildUrlCollectionPath = useCallback((path: string): string => `/${removeInitialAndTrailingSlashes(baseCollectionPath)}/${encodePath(path)}`,
-        [baseCollectionPath]);
+    const buildUrlCollectionPath = useCallback((path: string): string => {
+        const base = removeInitialAndTrailingSlashes(baseCollectionPath);
+        return base ? `/${base}/${encodePath(path)}` : `/${encodePath(path)}`;
+    }, [baseCollectionPath]);
 
     const computeTopNavigation = useCallback((collections: EntityCollection[], views: CMSView[]): TopNavigationResult => {
         // return (collection.editable && resolvePermissions(collection, authController, paths).editCollection) ?? DEFAULT_PERMISSIONS.editCollection;
