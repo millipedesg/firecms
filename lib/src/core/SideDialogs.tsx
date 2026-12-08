@@ -53,23 +53,58 @@ export function SideDialogs() {
     const panels: (SideDialogPanelProps | undefined)[] = [...sidePanels];
     panels.push(undefined);
 
+    // React Router only supports a single blocker at a time, so it is created
+    // here and handed to the topmost panel only. Every panel is rendered with
+    // the same component type so that stacking/closing panels never remounts them.
+    const [topPanelBlocked, setTopPanelBlocked] = useState(false);
+
+    const {
+        navigationWasBlocked,
+        handleOk: handleNavigationOk,
+        handleCancel: handleNavigationCancel
+    } = useNavigationUnsavedChangesDialog(
+        topPanelBlocked && sidePanels.length > 0,
+        () => setTopPanelBlocked(false)
+    );
+
+    const topIndex = sidePanels.length - 1;
+
     return <>
         {
-            panels.map((panel, index) =>
-                <SideDialogView
+            panels.map((panel, index) => {
+                const isTop = index === topIndex;
+                return <SideDialogView
                     key={`side_dialog_${index}`}
                     panel={panel}
-                    offsetPosition={sidePanels.length - index - 1}/>)
+                    offsetPosition={sidePanels.length - index - 1}
+                    isTop={isTop}
+                    onBlockedChange={isTop ? setTopPanelBlocked : undefined}
+                    navigationWasBlocked={isTop && navigationWasBlocked}
+                    handleNavigationOk={isTop ? handleNavigationOk : undefined}
+                    handleNavigationCancel={isTop ? handleNavigationCancel : undefined}
+                />;
+            })
         }
     </>;
 }
 
 function SideDialogView({
                             offsetPosition,
-                            panel
+                            panel,
+                            isTop,
+                            onBlockedChange,
+                            navigationWasBlocked = false,
+                            handleNavigationOk,
+                            handleNavigationCancel
                         }: {
     offsetPosition: number,
-    panel?: SideDialogPanelProps
+    panel?: SideDialogPanelProps,
+    isTop: boolean,
+    /** Reports the dirty state to the parent that owns the navigation blocker. Only set for the topmost panel */
+    onBlockedChange?: (blocked: boolean) => void,
+    navigationWasBlocked?: boolean,
+    handleNavigationOk?: () => void,
+    handleNavigationCancel?: () => void
 }) {
 
     // was the closing of the dialog requested by the drawer
@@ -77,30 +112,39 @@ function SideDialogView({
     const [blocked, setBlocked] = useState(false);
     const [blockedNavigationMessage, setBlockedNavigationMessage] = useState<React.ReactNode | undefined>();
 
+    // only the topmost panel can block browser navigation
+    useEffect(() => {
+        if (isTop) onBlockedChange?.(blocked && !drawerCloseRequested);
+    }, [isTop, blocked, drawerCloseRequested, onBlockedChange]);
+
     const widthRef = React.useRef<string | undefined>(panel?.width);
     const width = widthRef.current;
 
     const sideDialogsController = useSideDialogsController();
 
-    const {
-        navigationWasBlocked,
-        handleOk: handleNavigationOk,
-        handleCancel: handleNavigationCancel
-    } = useNavigationUnsavedChangesDialog(
-        blocked && !drawerCloseRequested,
-        () => setBlocked(false)
-    );
-
     useEffect(() => {
         if (panel)
             widthRef.current = panel.width;
-    }, [panel])
+    }, [panel]);
+
+    useEffect(() => {
+        if (!panel) {
+            setBlocked(false);
+            setDrawerCloseRequested(false);
+            setBlockedNavigationMessage(undefined);
+        }
+    }, [panel, setBlocked, setDrawerCloseRequested, setBlockedNavigationMessage]);
 
     const handleDrawerCloseOk = () => {
         setBlocked(false);
         setDrawerCloseRequested(false);
         sideDialogsController.close();
         panel?.onClose?.();
+    };
+
+    const handleNavigationOkAndUnblock = () => {
+        setBlocked(false);
+        handleNavigationOk?.();
     };
 
     const handleDrawerCloseCancel = () => {
@@ -156,8 +200,8 @@ function SideDialogView({
 
             <UnsavedChangesDialog
                 open={navigationWasBlocked || drawerCloseRequested}
-                handleOk={drawerCloseRequested ? handleDrawerCloseOk : handleNavigationOk}
-                handleCancel={drawerCloseRequested ? handleDrawerCloseCancel : handleNavigationCancel}
+                handleOk={drawerCloseRequested ? handleDrawerCloseOk : handleNavigationOkAndUnblock}
+                handleCancel={drawerCloseRequested ? handleDrawerCloseCancel : (handleNavigationCancel ?? handleDrawerCloseCancel)}
                 body={blockedNavigationMessage}/>
 
         </SideDialogContext.Provider>

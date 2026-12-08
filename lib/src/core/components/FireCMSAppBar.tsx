@@ -96,7 +96,7 @@ export const FireCMSAppBar = function FireCMSAppBar({
                                 key={"breadcrumb-home"}
                                 color="inherit"
                                 component={ReactLink}
-                                to={"."}>
+                                to={"/"}>
                                 <Typography variant="h6"
                                             noWrap
                                             className={"weight-500"}>

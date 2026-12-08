@@ -61,8 +61,10 @@ export const SideDialogDrawer = React.forwardRef<HTMLDivElement, SideDialogDrawe
             disableEnforceFocus={true}
             disableEscapeKeyDown={true}
             sx={{
-                transition: `transform 300ms ${theme.transitions.easing.easeOut}`,
-                transform: `translateX(-${(offsetPosition) * 200}px)`
+                transition: `transform 300ms ${theme.transitions.easing.easeOut}, visibility 0s linear ${open ? "0s" : "300ms"}`,
+                transform: `translateX(-${(offsetPosition) * 200}px)`,
+                pointerEvents: open ? "auto" : "none",
+                visibility: open ? "visible" : "hidden"
             }}
         >
             <Slide
