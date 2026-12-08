@@ -9,6 +9,21 @@ name: Dependency Review
 # Fails a PR that adds or upgrades to a dependency with a known vulnerability of any
 # severity, in runtime or development dependencies. Alerts already on the default branch
 # do not fail it; only what the PR introduces.
+#
+# The "Dependency age" step (inside the required dependency-review job)
+# fails a PR that adds or upgrades to an npm or PyPI package version that
+# is less than MIN_AGE_DAYS (7) days old: a cooldown against compromised
+# releases, which are usually caught and pulled within days (ME-789). It
+# reads the PR's changes from GitHub's dependency graph, so it covers every
+# lockfile and pinned requirements file, including changes made by hand, by
+# overrides or by Dependabot, and resolves npm aliases to the real package.
+# It also fails when a version can't be found on the public registry (the
+# look-alike package case) or the lookup fails (re-run the job). Version
+# ranges such as `fastapi>=0.104` and other ecosystems are listed in the job
+# summary as not checked. @millipedesg/* packages are internal and skipped.
+# A blocked PR passes once the version is old enough: re-run the job. To
+# accept a version early (e.g. an urgent security fix), add `name@version`
+# to ALLOW_PACKAGES below with a comment saying why.
 on:
   pull_request:
 
@@ -32,3 +47,186 @@ jobs:
           #   Withdrawn by GitHub; no patched version exists. Pulled in by
           #   jest-config (Jest 30) as a dev dependency. Accepted 2026-11-16
           #   (ME-726), matching developer-tools. Remove once deepmerge ships a fix.
+      - name: Dependency age (versions must be at least MIN_AGE_DAYS old)
+        timeout-minutes: 10
+        # Report-only until 2026-12-14 (ME-789): failures show in the job summary and
+        # annotations but don't block merges. Remove continue-on-error to enforce.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MIN_AGE_DAYS: 7
+          # npm scopes published by our own release flow to a private registry; skipped
+          # by name, which is safe only while each repo's .npmrc maps them there.
+          INTERNAL_SCOPES: "@millipedesg"
+          # Versions accepted early, one `name@version` per line (case-insensitive).
+          # Give each one a reason and remove it once it is old enough.
+          ALLOW_PACKAGES: |
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP:-.}"
+
+          # Inputs (env): GH_TOKEN, REPO, BASE_SHA, HEAD_SHA, MIN_AGE_DAYS, ALLOW_PACKAGES, INTERNAL_SCOPES
+          wf=${GITHUB_WORKFLOW_REF:-the dependency-review workflow}
+          wf=${wf%@*}
+          now=$(date -u +%s)
+          min_age_s=$(( MIN_AGE_DAYS * 86400 ))
+          # Lower-cased so `Jinja2@3.1.4` and `jinja2@3.1.4` match the same entry.
+          allow=$(printf '%s\n' "${ALLOW_PACKAGES:-}" | sed 's/#.*//; s/[[:space:]]//g' | grep -v '^$' | tr '[:upper:]' '[:lower:]' || true)
+
+          # Every package version this PR adds or upgrades to, from GitHub's dependency graph.
+          # check.tsv: exact npm/PyPI versions to look up (one tab-separated record per line).
+          # skipped.tsv: everything else, listed in the summary as not checked.
+          gh api --paginate "repos/$REPO/dependency-graph/compare/$BASE_SHA...$HEAD_SHA" > changes.json
+          jq -s -r '
+            add // [] | map(select(.change_type == "added"))
+            | unique_by([.ecosystem, .name, .version]) | .[]
+            | (.version // "" | sub("^==\\s*"; "")) as $v
+            # No field may be empty: `read` with IFS=tab merges empty fields and shifts the rest.
+            | (if (.version // "") == "" then "(no version)" else .version end) as $shown
+            | if (.ecosystem == "npm" or .ecosystem == "pip") and ($v | test("^[0-9][0-9A-Za-z.!+_-]*$"))
+              then ["check", .ecosystem, .name, $v, (.manifest // "-")]
+              elif (.ecosystem == "npm" or .ecosystem == "pip")
+              then ["skip", .ecosystem, .name, $shown, "not an exact version"]
+              else ["skip", .ecosystem, .name, $shown, "ecosystem not checked"]
+              end
+            | map(gsub("[\\t\\n\\r]"; " ")) | @tsv' changes.json > all.tsv
+          grep '^check' all.tsv | cut -f2- > check.tsv || true
+          grep '^skip' all.tsv | cut -f2- > skipped.tsv || true
+
+          alias_of() {  # args: manifest name version. Prints the real package name if `name` is an npm alias.
+            local manifest=$1 name=$2 ver=$3 file
+            [[ "$manifest" == "-" ]] && return 0
+            file="manifest_$(printf '%s' "$manifest" | tr -c 'A-Za-z0-9' '_')"
+            if [[ ! -e "$file" ]]; then
+              # Lookups run in parallel: write to a temp file and rename, so nobody reads a partial copy.
+              gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/$manifest?ref=$HEAD_SHA" > "$file.$$" 2>/dev/null || : > "$file.$$"
+              mv -f "$file.$$" "$file"
+            fi
+            case "$manifest" in
+              *package-lock.json)
+                jq -r --arg n "$name" --arg v "$ver" '.packages // {} | to_entries[]
+                  | select((.key == "node_modules/" + $n or (.key | endswith("/node_modules/" + $n))) and .value.version == $v)
+                  | .value.name // empty' "$file" 2>/dev/null | head -n 1 ;;
+              *yarn.lock)
+                # "alias@npm:real@range": in yarn v1 and berry lockfiles
+                grep -oF -- "$name@npm:" "$file" >/dev/null 2>&1 || return 0
+                grep -o -- "$(printf '%s' "$name" | sed 's/[.[\*^$/]/\\&/g')@npm:@\{0,1\}[^@\",:]*" "$file" | head -n 1 | sed 's/.*@npm://' ;;
+            esac
+          }
+
+          lookup() {  # args: one "ecosystem<TAB>name<TAB>version<TAB>manifest" line. Prints: eco name ver result detail
+            local eco name ver manifest url code ts body real
+            IFS=$'\t' read -r eco name ver manifest <<< "$1"
+            # Internal scopes are skipped by name. That is only safe because each repo's .npmrc maps
+            # these scopes to the private registry, so a public look-alike can't be installed.
+            for scope in ${INTERNAL_SCOPES:-}; do
+              if [[ "$eco" == npm && "$name" == "$scope"/* ]]; then
+                printf '%s\t%s\t%s\tinternal\t-\n' "$eco" "$name" "$ver"; return
+              fi
+            done
+            case "$eco" in
+              npm) url="https://registry.npmjs.org/${name/\//%2f}" ;;
+              pip) url="https://pypi.org/pypi/$name/$ver/json" ;;
+              *) printf '%s\t%s\t%s\terror\tunsupported ecosystem\n' "$eco" "$name" "$ver"; return ;;
+            esac
+            body=$(mktemp)
+            code=$(curl -sSL --retry 3 --max-time 60 -o "$body" -w '%{http_code}' "$url" 2>/dev/null) || true
+            case "$code" in
+              200)
+                if [[ "$eco" == npm ]]; then
+                  ts=$(jq -r --arg v "$ver" '.time[$v] // empty' "$body" 2>/dev/null || true)
+                else
+                  ts=$(jq -r '[.urls[].upload_time_iso_8601] | min // empty' "$body" 2>/dev/null || true)
+                fi
+                if [[ -n "$ts" ]]; then printf '%s\t%s\t%s\tdate\t%s\n' "$eco" "$name" "$ver" "$ts"; code=done; fi ;;
+            esac
+            rm -f "$body"
+            case "$code" in
+              done) ;;
+              200|404)
+                # npm aliases ("x": "npm:real@1.2.3") appear in the graph under the alias name.
+                real=""
+                if [[ "$eco" == npm ]]; then real=$(alias_of "$manifest" "$name" "$ver"); fi
+                if [[ -n "$real" && "$real" != "$name" ]]; then
+                  lookup "$(printf '%s\t%s\t%s\t-' "$eco" "$real" "$ver")" \
+                    | awk -F'\t' -v OFS='\t' -v n="$name" -v r="$real" '{ $2 = n; $6 = r; print }'
+                else
+                  printf '%s\t%s\t%s\tnotfound\t-\n' "$eco" "$name" "$ver"
+                fi ;;
+              *) printf '%s\t%s\t%s\terror\tHTTP %s\n' "$eco" "$name" "$ver" "${code:-none}" ;;
+            esac
+          }
+          export -f lookup alias_of
+          : > results.tsv
+          if [[ -s check.tsv ]]; then
+            # NUL-separated so each whole line reaches lookup as one argument.
+            tr '\n' '\0' < check.tsv | xargs -0 -n 1 -P 8 bash -c 'lookup "$0"' > results.tsv
+          fi
+
+          failed=0
+          rows=""
+          fail() {  # message
+            echo "::error::$1"
+            failed=$(( failed + 1 ))
+          }
+          while IFS=$'\t' read -r eco name ver result detail real; do
+            id="$name@$ver"
+            allowed=false
+            for candidate in "$id" "${real:+$real@$ver}"; do
+              [[ -z "$candidate" ]] && continue
+              if grep -qxF -- "$(printf '%s' "$candidate" | tr '[:upper:]' '[:lower:]')" <<< "$allow"; then allowed=true; fi
+            done
+            if [[ -n "$real" ]]; then id="$name@$ver (alias of $real)"; fi
+            case "$result" in
+              internal)
+                status="skipped (internal package)" ;;
+              date)
+                pub=$(jq -rn --arg t "$detail" '$t | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601')
+                age_s=$(( now - pub ))
+                age=$(awk -v s="$age_s" 'BEGIN { printf "%.1f days", s / 86400 }')
+                if (( age_s >= min_age_s )); then
+                  status="ok ($age)"
+                elif $allowed; then
+                  status="allowed by ALLOW_PACKAGES ($age)"
+                else
+                  ok_on=$(jq -rn --argjson t "$(( pub + min_age_s ))" '$t | todate')
+                  status="**too new** ($age, allowed from $ok_on)"
+                  fail "$eco $id was published $age ago ($detail). Packages must be at least ${MIN_AGE_DAYS} days old; this one is allowed from $ok_on. Wait and re-run, or add it to ALLOW_PACKAGES in $wf with a reason."
+                fi ;;
+              notfound)
+                if $allowed; then
+                  status="allowed by ALLOW_PACKAGES (not on public registry)"
+                else
+                  status="**not on public registry**"
+                  fail "$eco $id was not found on the public registry, so its age can't be checked. A public name with a version that only exists elsewhere is how look-alike packages get in. If it's legitimate, add it to ALLOW_PACKAGES in $wf with a reason."
+                fi ;;
+              *)
+                status="**lookup failed** ($detail)"
+                fail "Could not look up $eco $id ($detail). This is usually temporary: re-run the job." ;;
+            esac
+            published=-
+            if [[ "$result" == date ]]; then published=$detail; fi
+            rows+=$(printf '| %s | `%s` | %s | %s |' "$eco" "$id" "$published" "$status")$'\n'
+          done < <(sort -t$'\t' -k1,1 -k2,2 results.tsv)
+
+          while IFS=$'\t' read -r eco name ver reason; do
+            rows+=$(printf '| %s | `%s %s` | - | not checked (%s) |' "$eco" "$name" "$ver" "$reason")$'\n'
+          done < <(sort skipped.tsv)
+
+          {
+            printf '### Dependency age (minimum %s days)\n\n' "$MIN_AGE_DAYS"
+            if [[ -z "$rows" ]]; then
+              printf 'No package versions added by this PR.\n'
+            else
+              printf '| Ecosystem | Package | Published | Result |\n|---|---|---|---|\n%s' "$rows"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if (( failed > 0 )); then
+            echo "$failed package version(s) failed the dependency-age check. See the job summary."
+            exit 1
+          fi
+          echo "All added package versions are at least ${MIN_AGE_DAYS} days old, internal, or allowed."
