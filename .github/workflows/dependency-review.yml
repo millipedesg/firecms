@@ -49,9 +49,6 @@ jobs:
           #   (ME-726), matching developer-tools. Remove once deepmerge ships a fix.
       - name: Dependency age (versions must be at least MIN_AGE_DAYS old)
         timeout-minutes: 10
-        # Report-only until 2026-12-14 (ME-789): failures show in the job summary and
-        # annotations but don't block merges. Remove continue-on-error to enforce.
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
