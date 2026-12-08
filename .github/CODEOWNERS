@@ -1,0 +1,5 @@
+# Changes to GitHub Actions workflows, including the dependency-review checks,
+# need a review from one of these owners (ME-789). This file is covered too,
+# so the list can't be changed without them.
+/.github/workflows/ @mudassirmaroof @irfanayaz @ganglin-millipede
+/.github/CODEOWNERS @mudassirmaroof @irfanayaz @ganglin-millipede
