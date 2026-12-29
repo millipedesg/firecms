@@ -1,8 +1,9 @@
-import React, { useContext, useEffect, useMemo } from "react";
+import React, { useContext, useMemo } from "react";
 import { FirebaseApp } from "firebase/app";
 import { GoogleAuthProvider } from "firebase/auth";
 import { CssBaseline, ThemeProvider } from "@mui/material";
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
+import { useDisposeRouter } from "./hooks/useDisposeRouter";
 import { useInitialiseFirebase } from "./hooks/useInitialiseFirebase";
 
 import {
@@ -312,7 +313,7 @@ export function FirebaseCMSApp({
         [basePath]
     );
 
-    useEffect(() => () => router.dispose(), [router]);
+    useDisposeRouter(router);
 
     if (configError) {
         return <CenteredView fullScreen={true}>{configError}</CenteredView>;

@@ -6,8 +6,9 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogContentText from "@mui/material/DialogContentText";
 import DialogTitle from "@mui/material/DialogTitle";
 import { CustomDialogActions } from "../components";
+import { shouldBlockSidePanelNavigation } from "./should_block_navigation";
 
-export function useNavigationUnsavedChangesDialog(when: boolean, onSuccess: () => void):
+export function useNavigationUnsavedChangesDialog(when: boolean, openPanelKeys: string[], onSuccess: () => void):
     {
         navigationWasBlocked: boolean,
         handleCancel: () => void,
@@ -15,8 +16,11 @@ export function useNavigationUnsavedChangesDialog(when: boolean, onSuccess: () =
     } {
 
     const shouldBlock = useCallback<BlockerFunction>(
-        ({ historyAction }) => when && historyAction === "POP",
-        [when]
+        (navigation) => when && shouldBlockSidePanelNavigation({
+            ...navigation,
+            openPanelKeys
+        }),
+        [when, openPanelKeys]
     );
 
     const blocker = useBlocker(shouldBlock);
