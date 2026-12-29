@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useMemo, useState } from "react";
 import { useSideDialogsController } from "../hooks/useSideDialogsController";
 import { SideDialogDrawer } from "./internal/SideDialogDrawer";
 import { ErrorBoundary } from "./components";
@@ -58,12 +58,15 @@ export function SideDialogs() {
     // the same component type so that stacking/closing panels never remounts them.
     const [topPanelBlocked, setTopPanelBlocked] = useState(false);
 
+    const openPanelKeys = useMemo(() => sidePanels.map(p => p.key), [sidePanels]);
+
     const {
         navigationWasBlocked,
         handleOk: handleNavigationOk,
         handleCancel: handleNavigationCancel
     } = useNavigationUnsavedChangesDialog(
         topPanelBlocked && sidePanels.length > 0,
+        openPanelKeys,
         () => setTopPanelBlocked(false)
     );
 
